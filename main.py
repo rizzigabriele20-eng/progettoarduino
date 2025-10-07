@@ -1,14 +1,30 @@
-from typing import Optional
-
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI()
 
+# ✅ Abilita CORS per permettere ad Arduino di inviare richieste
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[""],  # Puoi limitare a [""] o al dominio Arduino
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
+# ✅ Endpoint di test
 @app.get("/")
-async def root():
-    return {"message": "Hello World"}
+def root():
+    return {"status": "ok", "message": "Backend attivo su Render ✅"}
 
-@app.get("/items/{item_id}")
-def read_item(item_id: int, q: Optional[str] = None):
-    return {"item_id": item_id, "q": q}
+# ✅ Endpoint che riceve dati da Arduino
+@app.post("/test")
+async def ricevi_dati(request: Request):
+    data = await request.json()
+    print("📩 Dati ricevuti da Arduino:", data)
+    return {"status": "ricevuto", "data": data}
+
+# ✅ Endpoint di test per browser
+@app.get("/ping")
+def ping():
+    return {"pong": True}
