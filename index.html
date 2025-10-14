@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dashboard Arduino</title>
+  <style>
+    :root { --ok:#0a7a0a; --alarm:#b40000; --muted:#666; }
+    *{box-sizing:border-box}
+    body{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:24px;color:#222}
+    header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+    .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    select,input,button{padding:8px 10px;border:1px solid #ccc;border-radius:8px}
+    button{cursor:pointer}
+    button.reset{background:var(--alarm);color:#fff;border:0}
+    .pill{display:inline-block;padding:4px 10px;border-radius:999px;font-weight:700}
+    .pill.ok{background:#e9f7ea;color:var(--ok);border:1px solid #cfe9d1}
+    .pill.alarm{background:#fdeaea;color:var(--alarm);border:1px solid #f6c5c5}
+    .status{margin:16px 0;padding:12px;border-radius:10px;background:#f7f7f7;line-height:1.6}
+    .status .actions{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+    .muted{color:var(--muted)}
+    table{border-collapse:collapse;width:100%;margin-top:8px}
+    th,td{border:1px solid #e5e5e5;padding:8px;text-align:left;font-size:14px}
+    th{background:#fafafa}
+    tr:nth-child(even){background:#fcfcfc}
+    footer{margin-top:18px;font-size:12px;color:#777}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Dashboard Arduino</h1>
+    <div class="controls">
+      <label>Device:
+        <select id="device">
+          <option value="arduino-uno-01">arduino-uno-01</option>
+          <option value="arduino-nano-02">arduino-nano-02</option>
+          <option value="esp32-01">esp32-01</option>
+        </select>
+      </label>
+      <button id="refresh">Aggiorna</button>
+      <button id="toggleAuto">Auto-refresh: ON</button>
+      <button id="headerReset" class="reset">Resetta allarme</button>
+    </div>
+  </header>
+
+  <section id="status" class="status">Caricamento…</section>
+
+  <section>
+    <h2>Log recenti</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Data</th>
+          <th>Ora</th>
+          <th>Device</th>
+          <th>Stato</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </section>
+
+  <footer>
+    Backend atteso su <code>/api/*</code>. Se frontend e backend sono su origini diverse, modifica la costante <code>BASE</code> nello script.
+  </footer>
+
+  <script>
+    // ✅ Imposta qui l’URL del backend
+    const BASE = "https://progettoarduino.onrender.com";
+
+    let auto = true;
+    let timer = null;
+
+    async function fetchJSON(url) {
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error(HTTP ${r.status});
+      return r.json();
+    }
+
+    function setStatusLoading(msg="Caricamento…") {
+      document.getElementById("status").innerHTML = <span class="muted">${msg}</span>;
+    }
+
+    function setStatusError(err) {
+      document.getElementById("status").innerHTML =
+        <span class="pill alarm">ERRORE</span> <span class="muted">${err}</span>;
+    }
+
+    async function resetAlarm(dev) {
+      try {
+        const url = ${BASE}/api/ingest?device=${encodeURIComponent(dev)}&alarm=0&state=RESET&note=reset%20web;
+        await fetchJSON(url);
+        await load();
+      } catch (e) {
+        setStatusError(e.message || e);
+      }
+    }
+
+    async function load() {
+      const dev = document.getElementById("device").value;
+      try {
+        const s = await fetchJSON(${BASE}/api/status/${encodeURIComponent(dev)});
+        const st = document.getElementById("status");
+
+        if (s.latest) {
+          const cls = s.latest.alarm ? "alarm" : "ok";
+          const pill = <span class="pill ${cls}">${s.latest.alarm ? "ALLARME" : "OK"}</span>;
+          const dt = new Date(s.latest.created_at);
+          const date = dt.toLocaleDateString('it-IT');
+          const time = dt.toLocaleTimeString('it-IT');
+          const info = `
+            Stato attuale (<b>${s.device}</b>): ${pill}
+            &nbsp;•&nbsp; Stato: ${s.latest.state ?? "-"}
+            &nbsp;•&nbsp; ${date} ${time}
+          `;
+          const actions = s.latest.alarm
+            ? <div class="actions"><button id="btnReset">Disattiva allarme</button></div>
+            : "";
+          st.innerHTML = info + actions;
+
+          document.getElementById('headerReset').disabled = false;
+          if (s.latest.alarm) {
+            document.getElementById("btnReset").addEventListener("click", () => resetAlarm(dev));
+            document.getElementById('headerReset').addEventListener('click', () => resetAlarm(dev));
+          } else {
+            const hr = document.getElementById('headerReset');
+            hr.replaceWith(hr.cloneNode(true));
+            document.getElementById('headerReset').disabled = true;
+          }
+        } else {
+          st.innerHTML = <span class="muted">Nessun dato per <b>${dev}</b></span>;
+          const hr = document.getElementById('headerReset');
+          hr.replaceWith(hr.cloneNode(true));
+          document.getElementById('headerReset').disabled = true;
+        }
+
+        const logs = await fetchJSON(${BASE}/api/logs?device=${encodeURIComponent(dev)}&limit=100);
+        const tbody = document.getElementById("tbody");
+        if (!logs.rows || logs.rows.length === 0) {
+          tbody.innerHTML = <tr><td colspan="4" class="muted">Nessun log disponibile</td></tr>;
+        } else {
+          tbody.innerHTML = logs.rows.map(r => {
+            const dt = new Date(r.created_at);
+            const date = dt.toLocaleDateString('it-IT');
+            const time = dt.toLocaleTimeString('it-IT');
+            return `
+              <tr>
+                <td>${date}</td>
+                <td>${time}</td>
+                <td>${r.device ?? dev}</td>
+                <td>${r.state ?? ""}</td>
+              </tr>
+            `;
+          }).join("");
+        }
+
+      } catch (e) {
+        setStatusError(e.message || e);
+      }
+    }
+
+    function startAuto() {
+      if (timer) clearInterval(timer);
+      timer = setInterval(load, 3000);
+    }
+
+    document.getElementById("refresh").addEventListener("click", load);
+    document.getElementById("toggleAuto").addEventListener("click", () => {
+      auto = !auto;
+      document.getElementById("toggleAuto").textContent = Auto-refresh: ${auto ? "ON" : "OFF"};
+      if (auto) startAuto(); else if (timer) clearInterval(timer);
+    });
+
+    document.getElementById('headerReset').disabled = true;
+    document.getElementById('headerReset').addEventListener('click', () => {
+      const dev = document.getElementById('device').value;
+      resetAlarm(dev);
+    });
+
+    setStatusLoading();
+    load();
+    startAuto();
+  </script>
+</body>
+</html>
