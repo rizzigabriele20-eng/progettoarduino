@@ -1,66 +1,59 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from datetime import datetime
+import uvicorn
+import os
 
 app = FastAPI()
 
-# ✅ Abilita CORS per comunicare con frontend e Arduino
+# CORS: non strettamente necessario se frontend è servito dallo stesso dominio,
+# ma lo lasciamo permissivo durante lo sviluppo.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # oppure ["https://tuo-frontend.onrender.com"]
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# 🔸 memoria temporanea simulata (puoi sostituire con DB vero in futuro)
+# ---- "DB" in memoria (sostituisci con DB reale se vuoi) ----
 log_data = {}
 
-# ✅ Endpoint di test base
-@app.get("/")
-def root():
-    return {"status": "ok", "message": "Backend attivo su Render ✅"}
-
-# ✅ Arduino invia qui i dati
+# ---- API ----
 @app.post("/api/dati")
 async def ricevi_dati(request: Request):
     data = await request.json()
     device = data.get("device", "arduino-uno-01")
     alarm = data.get("alarm", 0)
     state = data.get("state", "OK" if alarm == 0 else "ALLARME")
-    created = datetime.now().isoformat()
-
-    # salva nel log
+    created = datetime.utcnow().isoformat()
     log_data.setdefault(device, []).append({
         "device": device,
         "alarm": bool(alarm),
         "state": state,
         "created_at": created,
     })
+    print(f"[{device}] {state} alarm={alarm}")
+    return {"ok": True}
 
-    print(f"📩 [{device}] → Stato: {state}, Allarme: {alarm}")
-    return {"ok": True, "device": device, "state": state}
-
-# ✅ Stato corrente per un device
 @app.get("/api/status/{device}")
 def stato_corrente(device: str):
     rows = log_data.get(device, [])
     latest = rows[-1] if rows else None
     return {"device": device, "latest": latest}
 
-# ✅ Logs per tabella frontend
 @app.get("/api/logs")
 def logs(device: str = None, limit: int = 100):
     if device and device in log_data:
         rows = log_data[device][-limit:]
     else:
-        rows = sum(log_data.values(), [])[-limit:]
+        rows = sum(log_data.values(), [])[-limit:] if log_data else []
     return {"rows": rows}
 
-# ✅ Reset allarme dal frontend
 @app.get("/api/ingest")
 def ingest(device: str, alarm: int = 0, state: str = "RESET", note: str = ""):
-    created = datetime.now().isoformat()
+    created = datetime.utcnow().isoformat()
     log_data.setdefault(device, []).append({
         "device": device,
         "alarm": bool(alarm),
@@ -68,5 +61,13 @@ def ingest(device: str, alarm: int = 0, state: str = "RESET", note: str = ""):
         "created_at": created,
         "note": note,
     })
-    print(f"🔧 Reset allarme su {device}")
-    return {"ok": True, "device": device}
+    print(f"[INGEST] reset {device} -> state={state} alarm={alarm}")
+    return {"ok": True}
+
+@app.get("/ping")
+def ping():
+    return {"pong": True}
+
+# ---- Serve i file statici (frontend) dalla cartella static/ ----
+# Mount sulla root in modo che "/" serva index.html
+app.mount("/", StaticFiles(directory="static", html=True), name="static")
